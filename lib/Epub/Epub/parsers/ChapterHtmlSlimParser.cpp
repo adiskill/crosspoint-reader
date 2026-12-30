@@ -1979,19 +1979,25 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 // <div style="margin: 1em 40%">), percentage widths like width:100%
                 // should resolve against the container width, not the full viewport.
                 int containerWidth = self->viewportWidth;
-                if (self->currentTextBlock) {
-                  const int inset = self->currentTextBlock->getBlockStyle().totalHorizontalInset();
+                int cappedPercentInset = 0;
+                if (!self->blockStyleStack.empty()) {
+                  // Not the pending text block: an earlier image in this container has reset its style.
+                  const BlockStyle& container = self->blockStyleStack.back();
+                  const int inset = container.totalHorizontalInset();
                   if (inset > 0 && inset < self->viewportWidth) {
                     containerWidth = self->viewportWidth - inset;
+                    cappedPercentInset = container.cappedPercentInset;
                   }
                 }
+                // The cap on side margins keeps text readable; percentage image widths use the full percentages.
+                const auto percentWidthBase = static_cast<float>(
+                    cappedPercentInset < containerWidth ? containerWidth - cappedPercentInset : containerWidth);
 
                 if (hasCssHeight && hasCssWidth && dims.width > 0 && dims.height > 0) {
                   // Both CSS height and width set: resolve both, then clamp to viewport preserving requested ratio
                   displayHeight = static_cast<int>(
                       imgStyle.imageHeight.toPixels(emSize, static_cast<float>(self->viewportHeight)) + 0.5f);
-                  displayWidth =
-                      static_cast<int>(imgStyle.imageWidth.toPixels(emSize, static_cast<float>(containerWidth)) + 0.5f);
+                  displayWidth = static_cast<int>(imgStyle.imageWidth.toPixels(emSize, percentWidthBase) + 0.5f);
                   if (displayHeight < 1) displayHeight = 1;
                   if (displayWidth < 1) displayWidth = 1;
                   if (displayWidth > containerWidth || displayHeight > self->viewportHeight) {
@@ -2032,8 +2038,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                   LOG_DBG("EHP", "Display size from CSS height: %dx%d", displayWidth, displayHeight);
                 } else if (hasCssWidth && !hasCssHeight && dims.width > 0 && dims.height > 0) {
                   // Use CSS width (resolve % against container width) and derive height from aspect ratio
-                  displayWidth =
-                      static_cast<int>(imgStyle.imageWidth.toPixels(emSize, static_cast<float>(containerWidth)) + 0.5f);
+                  displayWidth = static_cast<int>(imgStyle.imageWidth.toPixels(emSize, percentWidthBase) + 0.5f);
                   if (displayWidth > containerWidth) displayWidth = containerWidth;
                   if (displayWidth < 1) displayWidth = 1;
                   displayHeight =

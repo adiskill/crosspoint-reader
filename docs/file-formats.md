@@ -91,6 +91,13 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 86
+
+Binary layout unchanged from Version 77. An image width in
+percent uses the container's full percentage margins and padding, so `width: 100%` inside
+`margin: 0 35%` fills 30% of the page. Text still limits each of them to two em. Images use
+the same limit when the full margins would leave no width. Older sections rebuild.
+
 ### Version 85
 
 Binary layout unchanged from Version 77. Each footnote is stored on the page its

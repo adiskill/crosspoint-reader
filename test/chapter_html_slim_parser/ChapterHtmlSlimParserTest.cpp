@@ -3229,6 +3229,50 @@ TEST_F(ChapterBlockDecorationTest, GuidelinesSkipEveryHeadingLine) {
   EXPECT_EQ(guidelinesOf(renderer, pages, parser.viewportWidth).size(), 1u);
 }
 
+TEST_F(ChapterBlockDecorationTest, PercentImageWidthUsesTheFullContainerMargins) {
+  parser.epub = std::make_shared<Epub>();
+  parser.epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 0x90, 0x01, 0x2C, 0x01};  // 400x300
+  parser.imageRendering = 0;
+  const ScopedTempDir tempDir;
+  parser.imageBasePath = (tempDir.path() / "image-").string();
+  Epub::enableGifProbeForTest = true;
+  parser.viewportWidth = 600;
+  parser.viewportHeight = 2000;
+  const auto image = [this](const char* containerStyle, const char* imageStyle) {
+    open("div", containerStyle);
+    const XML_Char* attributes[] = {"src", "logo.gif", "style", imageStyle, nullptr};
+    ChapterHtmlSlimParser::startElement(&parser, "img", attributes);
+    close("img");
+    close("div");
+  };
+  image("margin: 0 35%", "width: 100%");
+  image("margin: 0 25%", "width: 50%");
+  image("margin: 0 60%", "width: 100%");
+  image("margin: 0 35%", "height: 300px");
+  image("margin: 0 5em", "width: 100%");
+  open("div", "margin: 0 35%");
+  const XML_Char* sibling[] = {"src", "logo.gif", "style", "width: 100%", nullptr};
+  for (int i = 0; i < 2; ++i) {
+    ChapterHtmlSlimParser::startElement(&parser, "img", sibling);
+    close("img");
+  }
+  close("div");
+  const auto images = elementsWithTag(TAG_PageImage);
+  ASSERT_EQ(images.size(), 7u);
+  const auto width = [&](const size_t index) {
+    return static_cast<const PageImage*>(images[index])->getImageBlock().getWidth();
+  };
+  const int cappedWidth =
+      600 - 2 * static_cast<int>(BlockStyle::MAX_HORIZONTAL_INSET_EM * renderer.getFontAscenderSize(0));
+  EXPECT_EQ(width(0), 180);
+  EXPECT_EQ(width(1), 150);
+  EXPECT_EQ(width(2), cappedWidth);  // margins wider than the page leave no usable container
+  EXPECT_EQ(width(3), 400);
+  EXPECT_EQ(width(4), cappedWidth);  // em margins would shrink the image as the font grows
+  EXPECT_EQ(width(5), 180);
+  EXPECT_EQ(width(6), 180);  // the first image must not hide the margins from the second
+}
+
 TEST_F(ChapterBlockDecorationTest, GuidelinesSkipHeadingTextAfterAnImage) {
   parser.epub = std::make_shared<Epub>();
   parser.epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0};
