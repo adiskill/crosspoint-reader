@@ -891,6 +891,30 @@ TEST_F(ChapterTightSpacingTest, TightTableLinesStayTogetherAndInsidePage) {
   }
 }
 
+TEST_F(ChapterBlockDecorationTest, SectioningAndDefinitionElementsAreBlocks) {
+  open("section", "margin-top: 9px; text-align: center");
+  text("Dedication");
+  close("section");
+  open("dl", nullptr);
+  open("dt", nullptr);
+  text("Term");
+  close("dt");
+  open("dd", "margin-left: 12px");
+  text("Definition");
+  close("dd");
+  close("dl");
+  open("figcaption", nullptr);
+  text("Caption");
+  close("figcaption");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 4u);
+  EXPECT_EQ(lines[0]->yPos, 9);
+  EXPECT_EQ(static_cast<const PageLine*>(lines[0])->getBlock()->getBlockStyle().marginTop, 9);
+  EXPECT_EQ(lines[1]->xPos, 0);
+  EXPECT_EQ(lines[2]->xPos, 12);
+  EXPECT_EQ(lines[3]->xPos, 0);
+}
+
 TEST_F(ChapterBlockDecorationTest, RepeatedSectionBreaksEachAddOneLine) {
   for (int breaks = 1; breaks <= 3; ++breaks) {
     open("p", "margin-top: 1px");

@@ -91,6 +91,12 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 86
+
+Binary layout unchanged from Version 77. Sectioning elements
+(`section`, `article`, `aside`, `header`, `footer`, `nav`, `main`), definition lists,
+`figcaption` and `address` are laid out as blocks. Older sections rebuild.
+
 ### Version 85
 
 Binary layout unchanged from Version 77. Each footnote is stored on the page its
