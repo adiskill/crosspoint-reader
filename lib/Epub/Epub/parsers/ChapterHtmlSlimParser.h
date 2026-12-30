@@ -96,6 +96,9 @@ class ChapterHtmlSlimParser {
     uint32_t fontFamily = 0;  // CssStyle::fontFamily
   };
   std::vector<StyleStackEntry> inlineStyleStack;
+  uint32_t displayBlockDepths = 0;  // bit per depth: open inline element with display:block
+  // Extra paragraph spacing waiting for the end of the paragraph around a display:block element.
+  bool paragraphSpacingOwed = false;
   std::vector<BlockStyle> blockStyleStack;  // accumulated block styles from open ancestor elements
   CssStyle currentCssStyle;
   // Open elements by depth, for descendant/child CSS selectors. Deeper elements
@@ -269,7 +272,13 @@ class ChapterHtmlSlimParser {
   uint32_t parseStartTime_ = 0;
 
   void updateEffectiveInlineStyle();
-  void startNewTextBlock(const BlockStyle& blockStyle, bool paragraphEnd = true);
+  // What ends with the current text block, and so which spacing follows it.
+  enum class BlockEnd : uint8_t {
+    Line,          // a line break: none
+    DisplayBlock,  // an element with display:block: its own margins; extra paragraph spacing is owed
+    Paragraph,     // margins and extra paragraph spacing
+  };
+  void startNewTextBlock(const BlockStyle& blockStyle, BlockEnd end = BlockEnd::Paragraph);
   void promoteTocPageBreak();
   void stampPendingAnchorOffsets(uint32_t offset);
   void flushPendingAnchorsToPage(uint16_t pageNumber);
@@ -293,6 +302,10 @@ class ChapterHtmlSlimParser {
   bool measureTableColumns(HalFile& file, TableColumnMeasure& out) const;
   void planTableColumns(const TableColumnMeasure& measure);
   void applyPendingPageBreak();
+  // Deeper elements stay inline.
+  static constexpr int MAX_DISPLAY_BLOCK_DEPTH = 32;
+  bool isDisplayBlockAt(int elementDepth) const;
+  void openDisplayBlock(const CssStyle& cssStyle);
   void pushBlockStyle(const BlockStyle& accumulated);
   void flushPartWordBuffer();
   void breakTextLine(const BlockStyle& style);
@@ -301,7 +314,7 @@ class ChapterHtmlSlimParser {
   void finishTableRow();
   void addTableRowSeparator();
   void setCurrentPageVisibleOffset(uint32_t offset);
-  void makePages(bool includeLastLine = true, bool paragraphEnd = true);
+  void makePages(bool includeLastLine = true, BlockEnd end = BlockEnd::Paragraph);
   void applyBlockFontScale(BlockStyle& blockStyle, const CssStyle& cssStyle, const char* tagName) const;
   int fontIdForScale(float scale) const;
   // The embedded family's font at `scale` when the book provides it, else fontIdForScale.

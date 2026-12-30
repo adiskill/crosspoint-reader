@@ -346,6 +346,25 @@ TEST_F(CssParserTest, FailedPromotionRestoresTheOnlyBackupCache) {
   EXPECT_FALSE(reader.resolveStyle("span", "replacement").hasFontStyle());
 }
 
+TEST_F(CssParserTest, DisplaySeparatesBlockAndInlineValuesThroughCache) {
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    ".b { display: block; }\n"
+                    ".l { display: list-item; }\n"
+                    ".n { display: none; }\n"
+                    ".i { display: inline-block; }\n"
+                    ".n.shown { display: inline; }\n"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+  CssParser reader(cachePath());
+  ASSERT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  EXPECT_EQ(reader.resolveStyle("span", "b").display, CssDisplay::Block);
+  EXPECT_EQ(reader.resolveStyle("span", "l").display, CssDisplay::Block);
+  EXPECT_EQ(reader.resolveStyle("span", "n").display, CssDisplay::None);
+  EXPECT_EQ(reader.resolveStyle("span", "i").display, CssDisplay::Inline);
+  EXPECT_EQ(reader.resolveStyle("span", "n shown").display, CssDisplay::Inline);
+}
+
 TEST_F(CssParserTest, CacheHydrationRejectsInvalidStyleEnumBytes) {
   CssParser writer(cachePath());
   ASSERT_EQ(loadCss(writer, ".a { font-weight: bold; margin-top: 2em; }\n"), CssParser::ParseResult::Complete);

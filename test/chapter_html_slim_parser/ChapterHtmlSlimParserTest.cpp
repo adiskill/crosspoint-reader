@@ -965,6 +965,101 @@ TEST_F(ChapterBlockDecorationTest, PreWrapPreservesSpacesAndLineBreaksAcrossCall
   EXPECT_EQ(lines[1]->yPos - lines[0]->yPos, renderer.getLineHeight(0));
 }
 
+TEST_F(ChapterBlockDecorationTest, InlineElementsWithDisplayBlockGetTheirOwnLine) {
+  parser.paragraphIndentSpaces = 2;
+  open("h2", nullptr);
+  open("span", "display: block; margin-bottom: 6px");
+  text("Chapter");
+  close("span");
+  open("span", "display: block; font-size: 2em");
+  text("Title");
+  close("span");
+  close("h2");
+  open("p", nullptr);
+  text("Lead");
+  open("b", "display: block; margin-left: 10px");
+  text("own");
+  close("b");
+  text("tail ");
+  open("span", "display: inline-block");
+  text("inline");
+  close("span");
+  close("p");
+  open("p", nullptr);
+  text("Next");
+  close("p");
+
+  EXPECT_TRUE(elementsWithTag(TAG_PageDropCap).empty());
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 6u);
+  const auto block = [&](const size_t line) -> const TextBlock& {
+    return *static_cast<const PageLine*>(lines[line])->getBlock();
+  };
+  EXPECT_EQ(lines[1]->yPos - lines[0]->yPos, renderer.getLineHeight(0) + 6);
+  EXPECT_EQ(block(0).getBlockStyle().alignment, CssTextAlign::Center);
+  EXPECT_EQ(lines[3]->xPos, 10);
+  EXPECT_EQ(lines[4]->xPos, 0);
+  ASSERT_EQ(block(4).wordCount(), 2);
+  // The paragraph's first line is indented, the rest of it after the block is not.
+  EXPECT_GT(block(2).wordXpos(0), 0);
+  EXPECT_EQ(block(4).wordXpos(0), 0);
+  EXPECT_GT(block(5).wordXpos(0), 0);
+}
+
+TEST_F(ChapterBlockDecorationTest, DisplayBlockLinesShareTheirParagraphsExtraSpacing) {
+  parser.extraParagraphSpacing = true;
+  open("p", nullptr);
+  open("span", "display: block");
+  text("First verse");
+  close("span");
+  open("span", "display: block");
+  text("Second verse");
+  close("span");
+  close("p");
+  open("p", nullptr);
+  text("Next");
+  close("p");
+  // A block that follows inside the same container also ends the paragraph.
+  open("div", nullptr);
+  open("span", "display: block");
+  text("Label");
+  close("span");
+  open("p", nullptr);
+  text("Body");
+  close("p");
+  close("div");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 5u);
+  const int lineHeight = renderer.getLineHeight(0);
+  EXPECT_EQ(lines[4]->yPos - lines[3]->yPos, lineHeight + lineHeight / 2);
+  EXPECT_EQ(lines[1]->yPos - lines[0]->yPos, lineHeight);
+  EXPECT_EQ(lines[2]->yPos - lines[1]->yPos, lineHeight + lineHeight / 2);
+}
+
+TEST_F(ChapterBlockDecorationTest, DisplayBlockKeepsHeadingAlignmentAndOwnDirection) {
+  parser.embeddedStyle = true;
+  parser.paragraphAlignment = static_cast<uint8_t>(CssTextAlign::Justify);
+  open("h1", nullptr);
+  open("span", "display: block; text-align: right");
+  text("Title");
+  close("span");
+  close("h1");
+  open("p", "direction: rtl");
+  open("span", "display: block; direction: ltr");
+  text("Own");
+  close("span");
+  text("Parent");
+  close("p");
+  const auto lines = elementsWithTag(TAG_PageLine);
+  ASSERT_EQ(lines.size(), 3u);
+  const auto style = [&](const size_t line) {
+    return static_cast<const PageLine*>(lines[line])->getBlock()->getBlockStyle();
+  };
+  EXPECT_EQ(style(0).alignment, CssTextAlign::Right);
+  EXPECT_FALSE(style(1).isRtl);
+  EXPECT_TRUE(style(2).isRtl);
+}
+
 TEST_F(ChapterBlockDecorationTest, BlockEmphasisIsInheritedOverriddenAndRestored) {
   open("blockquote", "font-style: italic");
   open("p", nullptr);

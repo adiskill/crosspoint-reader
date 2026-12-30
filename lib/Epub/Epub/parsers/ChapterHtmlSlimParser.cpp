@@ -257,6 +257,12 @@ bool isHeaderOrBlock(const char* name) {
   return matches(name, HEADER_TAGS, std::size(HEADER_TAGS)) || matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS));
 }
 
+// Inline element whose CSS puts it on its own line. A left float stays beside the text that follows.
+bool startsOwnLine(const char* name, const CssStyle& css) {
+  return css.hasDisplay() && css.display == CssDisplay::Block && !(css.defined.floatLeft && css.floatLeft) &&
+         !isHeaderOrBlock(name) && strcmp(name, "hr") != 0 && strcmp(name, "html") != 0 && strcmp(name, "body") != 0;
+}
+
 bool isTableStructuralTag(const char* name) {
   return strcmp(name, "table") == 0 || strcmp(name, "tr") == 0 || strcmp(name, "td") == 0 || strcmp(name, "th") == 0;
 }
@@ -426,7 +432,7 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
     if (entry.hasDirection) {
       effectiveDirectionDefined = true;
       effectiveDirection = entry.direction;
-      if (entry.setsParagraphDirection) {
+      if (entry.setsParagraphDirection || isDisplayBlockAt(entry.depth)) {
         paragraphDirectionDefined = true;
         paragraphIsRtl = entry.direction == CssTextDirection::Rtl;
       }
@@ -498,6 +504,7 @@ void ChapterHtmlSlimParser::noteContent(const int top, const int bottom) {
     if (box.top < 0) box.top = static_cast<int16_t>(top);
     box.bottom = static_cast<int16_t>(std::max<int>(box.bottom, bottom));
   }
+  paragraphSpacingOwed = false;
 }
 
 // Glyphs of the page's last text line, which can reach below its spacing; 0 if no line ends the page.
@@ -990,19 +997,23 @@ void ChapterHtmlSlimParser::breakTextLine(const BlockStyle& style) {
     const int lineHeight = renderer.getLineHeight(fontId, lineCompression);
     currentPageNextY = static_cast<int16_t>(std::min<int>(viewportHeight, currentPageNextY + lineHeight));
   }
-  startNewTextBlock(style, false);
+  startNewTextBlock(style, BlockEnd::Line);
   if (currentTextBlock && (hasText || effectivePreserveWhitespace)) currentTextBlock->suppressFirstLineIndent();
 }
 
 // start a new text block if needed
-void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle, const bool paragraphEnd) {
+void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle, const BlockEnd end) {
   if (stopRequested) return;
   nextWordContinues = false;  // New block = new paragraph, no continuation
   capitalizePending = true;
   if (currentTextBlock) {
     // already have a text block running and it is empty - just reuse it
     if (currentTextBlock->isEmpty()) {
-      if (paragraphEnd) currentTextBlock->resetFirstLineIndent();
+      if (end != BlockEnd::Line) currentTextBlock->resetFirstLineIndent();
+      if (end == BlockEnd::Paragraph && paragraphSpacingOwed) {
+        currentPageNextY += renderer.getLineHeight(fontId, lineCompression) / 2;
+        paragraphSpacingOwed = false;
+      }
       // The reused block may have been created on the other side of a heading boundary.
       currentTextBlock->setHyphenationEnabled(blockHyphenationEnabled());
       // The stack accumulates horizontal margins and text properties from ancestors.
@@ -1029,7 +1040,7 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle, cons
       return;
     }
 
-    makePages(true, paragraphEnd);
+    makePages(true, end);
     if (stopRequested) return;
   }
   promoteTocPageBreak();
@@ -1572,6 +1583,34 @@ void ChapterHtmlSlimParser::finishTableRow() {
   }
   tableRowStacked = false;
   clearLayoutLines();
+}
+
+bool ChapterHtmlSlimParser::isDisplayBlockAt(const int elementDepth) const {
+  return elementDepth >= 0 && elementDepth < MAX_DISPLAY_BLOCK_DEPTH && (displayBlockDepths >> elementDepth & 1) != 0;
+}
+
+// Gives an inline element with display:block its own lines and block styling.
+// endElement() closes it like any block; its inline styling is handled as usual.
+void ChapterHtmlSlimParser::openDisplayBlock(const CssStyle& cssStyle) {
+  if (depth >= MAX_DISPLAY_BLOCK_DEPTH) return;
+  if (partWordBufferIndex > 0) flushPartWordBuffer();
+  if (currentTextBlock && !currentTextBlock->isEmpty() && !listItemBulletOnly) {
+    // The enclosing paragraph has not ended, so its closing spacing does not apply yet.
+    startNewTextBlock(blockStyleStack.back().withoutTop().withoutBottom(), BlockEnd::Line);
+  }
+  const float emSize = static_cast<float>(renderer.getFontAscenderSize(fontId));
+  auto blockStyle =
+      BlockStyle::fromCssStyle(cssStyle, emSize, static_cast<CssTextAlign>(paragraphAlignment), viewportWidth);
+  // Headings take their alignment from the book, not from the reader setting.
+  if (blockStyleStack.back().isHeading && embeddedStyle && cssStyle.hasTextAlign()) {
+    blockStyle.alignment = cssStyle.textAlign;
+  }
+  openBoxScope(blockStyle, cssStyle);
+  const auto accumulated =
+      blockStyleStack.back().getCombinedBlockStyle(blockStyle, BlockStyle::CombineAxis::Horizontal);
+  pushBlockStyle(accumulated);
+  startNewTextBlock(accumulated.withoutBottom(), BlockEnd::DisplayBlock);
+  displayBlockDepths |= 1u << depth;
 }
 
 void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char* name, const XML_Char** atts) {
@@ -2240,6 +2279,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     }
   }
 
+  if (startsOwnLine(name, cssStyle) && self->tableDepth == 0 && !self->inRuby) self->openDisplayBlock(cssStyle);
+
   // Detect internal <a href="..."> links (footnotes, cross-references)
   // Note: <aside epub:type="footnote"> elements are rendered as normal content
   // without special handling. Links pointing to them are collected as footnotes.
@@ -2487,7 +2528,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     }
     // A floated or oversized span opening a paragraph is a hand-made drop cap.
     if (self->tableDepth == 0 && self->dropCap.length == 0 && self->dropCap.spanDepth < 0 &&
-        self->partWordBufferIndex == 0 && self->currentTextBlock && self->currentTextBlock->isEmpty()) {
+        self->partWordBufferIndex == 0 && self->currentTextBlock && self->currentTextBlock->isEmpty() &&
+        !self->isDisplayBlockAt(self->depth)) {
       const uint8_t lines = dropCapLines(cssStyle);
       if (lines > 0) {
         self->dropCap.spanDepth = self->depth;
@@ -2895,7 +2937,9 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   const bool willClearItalic = self->italicUntilDepth == self->depth - 1;
 
   const bool styleWillChange = willPopStyleStack || willClearBold || willClearItalic;
-  const bool headerOrBlockTag = isHeaderOrBlock(name);
+  const bool displayBlock = self->isDisplayBlockAt(self->depth - 1);
+  if (displayBlock) self->displayBlockDepths &= ~(1u << (self->depth - 1));
+  const bool headerOrBlockTag = displayBlock || isHeaderOrBlock(name);
   const bool tableStructuralTag = isTableStructuralTag(name);
   const bool insideSkippedSubtree = self->depth - 1 >= self->skipUntilDepth;
 
@@ -3048,7 +3092,10 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       if (self->currentTextBlock && self->currentTextBlock->isEmpty()) {
         self->currentTextBlock->setFirstLineSmallCaps(false);
       }
-      self->startNewTextBlock(self->blockStyleStack.back().withoutTop().withoutBottom());
+      self->startNewTextBlock(self->blockStyleStack.back().withoutTop().withoutBottom(),
+                              displayBlock ? BlockEnd::DisplayBlock : BlockEnd::Paragraph);
+      // The enclosing paragraph goes on; only its first line is indented.
+      if (displayBlock && self->currentTextBlock) self->currentTextBlock->suppressFirstLineIndent();
       self->updateEffectiveInlineStyle();
       if (!self->boxScopes.empty() && self->boxScopes.back().depth == self->depth) self->closeBoxScope();
       // Set after the closing element's own text was laid out above.
@@ -3133,6 +3180,8 @@ bool ChapterHtmlSlimParser::beginParse() {
   blockStyleStack.clear();
   blockStyleStack.reserve(8);
   blockStyleStack.push_back(rootBlockStyle);
+  displayBlockDepths = 0;
+  paragraphSpacingOwed = false;
   boxScopes.clear();
   boxScopes.reserve(MAX_BOX_SCOPES);
   dropCap = DropCapState{};
@@ -3512,7 +3561,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   recentLineOffsets[recentLineCount++] = visibleOffset;
 }
 
-void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool paragraphEnd) {
+void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const BlockEnd end) {
   if (stopRequested) return;
   if (!currentTextBlock) {
     LOG_ERR("EHP", "!! No text block to make pages for !!");
@@ -3569,7 +3618,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
       pendingFootnotes.clear();
     }
 
-    if (!paragraphEnd) return;
+    if (end == BlockEnd::Line) return;
 
     // Apply bottom spacing after the paragraph (stored in pixels)
     if (blockStyle.marginBottom > 0) {
@@ -3581,7 +3630,11 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
 
     // Extra paragraph spacing if enabled (default behavior)
     if (extraParagraphSpacing) {
-      currentPageNextY += lineHeight / 2;
+      if (end == BlockEnd::DisplayBlock) {
+        paragraphSpacingOwed = true;
+      } else {
+        currentPageNextY += lineHeight / 2;
+      }
     }
   }
 }

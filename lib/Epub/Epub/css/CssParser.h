@@ -73,7 +73,7 @@ class CssParser {
   };
 
   // Bump when CSS cache format or rules change; section caches are invalidated when this changes
-  static constexpr uint8_t CSS_CACHE_VERSION = 23;
+  static constexpr uint8_t CSS_CACHE_VERSION = 24;
 
   explicit CssParser(std::string cachePath) : cachePath(std::move(cachePath)) {}
   ~CssParser() = default;
@@ -265,6 +265,7 @@ class CssParser {
   static CssFontStyle interpretFontStyle(std::string_view val);
   static CssFontWeight interpretFontWeight(std::string_view val);
   static CssTextDecoration interpretDecoration(std::string_view val);
+  static CssDisplay interpretDisplay(std::string_view val);
   static CssLength interpretLength(std::string_view val);
   static bool tryInterpretImageSize(std::string_view val, CssLength& out);
   static bool tryInterpretFontSize(std::string_view val, CssLength& out);

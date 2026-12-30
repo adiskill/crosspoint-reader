@@ -91,6 +91,15 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 86
+
+Binary layout unchanged from Version 77. Inline elements with
+`display: block` get their own lines, margins and alignment, except in tables and ruby or
+when they have `float: left`. Older sections rebuild.
+
+CSS cache version 24 stores `display` as 0 block-level (`block`, `list-item`, `table`, `flex`,
+`grid`, `flow-root`), 1 none, 2 any other shown value.
+
 ### Version 85
 
 Binary layout unchanged from Version 77. Each footnote is stored on the page its
